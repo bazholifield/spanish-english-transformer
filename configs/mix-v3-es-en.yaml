@@ -1,0 +1,51 @@
+# Spanish to English on mix-v3: run 5's model and training, on data whose every source allows
+# commercial use (build_mix_v3.py; licences in data/data/mix-v3/manifest.json). TED and
+# OpenSubtitles are gone from training, so expect the legacy subtitles test set to drop; the
+# three new test sets (globalvoices, wiki, web) are scored too.
+#   python main.py --config configs/mix-v3-es-en.yaml      (or Training, then New run, in the Helm)
+# Estimated time on a Colab T4: about 33 minutes per epoch, so about 9 hours, like run 5.
+
+direction: es-en              # translate Spanish to English (configs/mix-v3-en-es.yaml is the reverse)
+
+# --- data: the first max_pairs of each pre-shuffled pool ---
+data_root: data/data/mix-v3   # the Helm points Colab runs at Drive, Helm/datasets/mt-mix-v3
+datasets:
+  - {name: tatoeba,      max_pairs: 300000}   # everyday sentences (the whole pool, with alternative translations)
+  - {name: globalvoices, max_pairs: 220000}   # citizen journalism and blogs, human-translated
+  - {name: europarl,     max_pairs: 200000}   # the formal register
+  - {name: wiki,         max_pairs: 150000}   # Wikipedia articles translated by editors
+  - {name: web,          max_pairs: 150000}   # ParaCrawl: hotels, shops, services, how-to pages
+  - {name: wikimatrix,   max_pairs: 100000}   # mined Wikipedia sentences, the noisiest source
+val_fraction: 0.01            # about 10,000 pairs to watch for overfitting
+seed: 42
+# Test sets: everything in <data_root>/eval/: mix-v2's four (europarl, ted, subtitles, tatoeba) and
+# 500 new pairs each from globalvoices, wiki and web, the same for every run.
+
+# --- tokenizer ---
+retrain_tokenizer: true       # a fresh 16k BPE fitted to the mix, shared by both languages
+vocab_size: 16000
+tokenizer: models/models/spm_shared.model   # used only when retrain_tokenizer is false
+
+# --- model (run 5's) ---
+norm_first: true
+d_model: 512
+nhead: 8
+num_encoder_layers: 6
+num_decoder_layers: 6
+dim_feedforward: 2048
+dropout: 0.1
+
+# --- training (run 5's, plus checkpoint averaging) ---
+epochs: 16
+batch_size: 64
+warmup_steps: 8000
+lr_scale: 0.5
+early_stop_patience: 3
+spike_factor: 1.5             # val loss over 1.5 times the best: roll back to the best checkpoint at half the learning rate
+max_rollbacks: 3
+label_smoothing: 0.1
+bleu_every: 1
+bleu_sentences: 300
+average_last: 5               # also save the mean of the last 5 epochs' weights, scored beside the best checkpoint
+
+output_dir: runs/local        # replaced by the Helm with the run's own folder

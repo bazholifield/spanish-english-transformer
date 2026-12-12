@@ -1,4 +1,5 @@
-"""Turning Spanish sentences into English: greedy decoding and beam search, both batched.
+"""Turning source sentences into target ones (Spanish to English, or the reverse for an en-es
+model): greedy decoding and beam search, both batched.
 
 Greedy picks the single most likely next piece at every step. Beam search keeps the `beam` best
 partial translations per sentence and, at each step, extends each of them by its likeliest next
@@ -19,6 +20,13 @@ from __future__ import annotations
 import os
 
 import torch
+
+
+def model_direction(model_dir) -> str:
+    """"es-en" or "en-es", from the direction.txt main.py writes beside the checkpoint. Runs from
+    before mix-v3 have no such file and were all Spanish to English."""
+    path = os.path.join(model_dir, "direction.txt")
+    return open(path, encoding="utf-8").read().strip() if os.path.exists(path) else "es-en"
 
 
 def load_model(model_dir, device="cpu"):

@@ -78,12 +78,48 @@ fixed and documented in the code:
 - some test sentences leaked into training through Tatoeba's alternative translations
 - post-LayerNorm training collapsed mid-run; pre-LayerNorm and an automatic rollback fixed it
 
+## Commercial-licence data, both directions (mix-v3)
+
+Runs 1 to 5 learned from TED2020 and OpenSubtitles, which don't allow commercial use.
+`build_mix_v3.py` builds a mix from sources that do. `direction: en-es` in a config trains English to
+Spanish on the same data, and the direction is saved in `direction.txt` beside the checkpoint, so
+`translate.py`, `eval.py` and the Helm's Sea trials read it.
+
+| Source | Register | Licence | Pairs after cleaning |
+|---|---|---|---|
+| tatoeba | everyday sentences, with alternative translations | CC BY 2.0 FR | 225,219 |
+| europarl | parliament | free (statmt.org) | 596,741 |
+| globalvoices | citizen journalism and blogs | CC BY 3.0 | 273,187 |
+| wiki | Wikipedia articles translated by editors | CC BY-SA 4.0 | 650,032 |
+| wikimatrix | Wikipedia sentences mined with LASER | CC BY-SA 4.0 | 1,364,565 |
+| web | ParaCrawl web pages | CC0 | 369,604 |
+
+Cleaning (details and counts in `data/data/mix-v3/manifest.json`): markup, URLs and mojibake;
+untranslated copies; a language check with function words; matching numbers on both sides; whole
+sentences only from mined sources; and a translation check with a bilingual word list learned from
+the human-translated sources. Mined pairs need half their content words matched. Human translations
+are often free ("¡Menuda patraña!" and "What utter humbug!" share no word), so only long ones with
+almost no overlap (misalignments) are removed there. Pairs are deduplicated across sources, and every
+test sentence is removed from training by both sides.
+
+A spot check with a multilingual sentence model (400 random pairs per pool) gives a median
+similarity of 0.91 to 0.96, with at most 1.2% under 0.5, mostly idioms translated by meaning
+("Cada oveja con su pareja" and "Birds of a feather flock together"). Known limit: ParaCrawl has a
+little adult spam (under 0.2% of its lines).
+
+`configs/mix-v3-es-en.yaml` and `configs/mix-v3-en-es.yaml` train run 5's model on about 1.05M of
+these pairs, 16 epochs, and score the four test sets above plus 500 new pairs each from globalvoices,
+wiki and web. Expect subtitles to score lower, since there's no dialogue in training any more.
+
 ## Running it
 
 ```bash
 pip install -r requirements.txt
 python build_mix.py --out data/data/mix-v2          # after downloading the OPUS corpora (URLs inside)
 python main.py --config configs/mix-v2.yaml         # trains, then scores the four test sets
+python build_mix_v3.py                              # the commercial-licence mix (sources listed inside)
+python main.py --config configs/mix-v3-en-es.yaml   # English to Spanish on it
+python -m pytest -q tests                           # the mix-v3 filters, and its data once built
 python translate.py --model <run>/model "Llegué tarde porque se me olvidó el despertador."
 python eval.py --model <run>/model --clean           # the 1,800 sentences above, greedy and beam
 ```
@@ -92,6 +128,9 @@ Training needs a GPU (I use Colab); translating and scoring run on a CPU. `avera
 config also saves the average of the last five epochs' weights. `space/` builds a Gradio demo
 (`python space/build.py --model <run>/model`, then `python space/build/app.py` to run it locally).
 
-**Licence:** the code is MIT ([LICENSE](LICENSE)). The model was trained on TED2020 (CC BY-NC-ND)
-and OpenSubtitles (research use), so the trained weights are for non-commercial use. Next steps, including a challenge set of Spanish phenomena (pro-drop, *se*
+**Licence:** the code is MIT ([LICENSE](LICENSE)). Runs 1 to 5 were trained on TED2020 (CC BY-NC-ND)
+and OpenSubtitles (research use), so their weights are for non-commercial use. Models trained on
+mix-v3 can be used commercially, crediting Tatoeba, GlobalVoices and Wikipedia. Whether weights
+trained on CC BY-SA text must themselves be CC BY-SA is not settled, so get advice before selling
+the weights themselves. Next steps, including a challenge set of Spanish phenomena (pro-drop, *se*
 constructions, *ser/estar*, false friends), are in [ROADMAP.md](ROADMAP.md).

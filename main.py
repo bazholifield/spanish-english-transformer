@@ -166,6 +166,7 @@ def run_from_config(path):
             Path(model_dir, "eval", name + ".es").write_text("\n".join(es) + "\n", encoding="utf-8")
             Path(model_dir, "eval", name + ".en").write_text("\n".join(en) + "\n", encoding="utf-8")
 
+
     # The test set is never trained on; it travels with the model so evaluations stay comparable.
     # (Mix runs are scored on the fixed eval sets instead, so they have no test file to write.)
     if test:
@@ -174,6 +175,18 @@ def run_from_config(path):
             for es, en in test:
                 f_es.write(es + "\n")
                 f_en.write(en + "\n")
+
+    # direction: es-en (the default, and every run before mix-v3) or en-es. Everything above is
+    # (Spanish, English); from here on pairs are (source, target). direction.txt travels with the
+    # model so translate.py, eval.py and the Helm know which language to feed it.
+    direction = cfg.get("direction", "es-en")
+    if direction not in ("es-en", "en-es"):
+        raise ValueError(f"direction must be es-en or en-es, not {direction!r}")
+    Path(model_dir, "direction.txt").write_text(direction + "\n", encoding="utf-8")
+    if direction == "en-es":
+        train, val, test = ([(en, es) for es, en in part] for part in (train, val, test))
+        eval_sets = {name: (en, es) for name, (es, en) in eval_sets.items()}
+    print(f"Direction: {direction}")
 
     spm_path = train_tokenizer(cfg, train, model_dir) if cfg["retrain_tokenizer"] else cfg["tokenizer"]
 
@@ -184,8 +197,8 @@ def run_from_config(path):
                                      "report_every", "average_last") if k in cfg}
     train_cfg["save_dir"] = model_dir
     run_training(
-        src_sentences_train=[es for es, _ in train], tgt_sentences_train=[en for _, en in train],
-        src_sentences_val=[es for es, _ in val], tgt_sentences_val=[en for _, en in val],
+        src_sentences_train=[src for src, _ in train], tgt_sentences_train=[tgt for _, tgt in train],
+        src_sentences_val=[src for src, _ in val], tgt_sentences_val=[tgt for _, tgt in val],
         sp_model_path=spm_path, device=device, cfg=train_cfg,
     )
 
@@ -197,7 +210,7 @@ def run_from_config(path):
 
     tok = SPTokenizer(os.path.join(model_dir, "spm_shared.model"))
     if not eval_sets:
-        eval_sets = {"test": ([es for es, _ in test], [en for _, en in test])}
+        eval_sets = {"test": ([src for src, _ in test], [tgt for _, tgt in test])}
     # The best checkpoint is the run's result; an averaged one (average_last) is scored beside it as "_avg".
     for file, suffix in (("best_transformer.pt", ""), ("averaged_transformer.pt", "_avg")):
         if not os.path.exists(os.path.join(model_dir, file)):
@@ -207,16 +220,16 @@ def run_from_config(path):
         model.load_state_dict(ckpt["model_state"])
         record, all_hyps, all_refs = {"step": ckpt["epoch"]}, [], []
         print(f"\n{'Averaged epochs ' + str(ckpt['averaged_epochs']) if suffix else 'Best epoch ' + str(ckpt['epoch'])}, greedy decoding:")
-        for name, (es, refs) in eval_sets.items():
-            hyps = greedy_batch(model, es, tok, device)
+        for name, (srcs, refs) in eval_sets.items():
+            hyps = greedy_batch(model, srcs, tok, device)
             bleu, chrf = sacrebleu.corpus_bleu(hyps, [refs]).score, sacrebleu.corpus_chrf(hyps, [refs]).score
-            print(f"  {name:10} ({len(es)} sentences): BLEU {bleu:.2f}  chrF {chrf:.2f}")
+            print(f"  {name:10} ({len(srcs)} sentences): BLEU {bleu:.2f}  chrF {chrf:.2f}")
             if len(eval_sets) > 1:
                 record[f"test_bleu_{name}{suffix}"], record[f"test_chrf_{name}{suffix}"] = bleu, chrf
             all_hyps += hyps
             all_refs += refs
-            for s, hyp, ref in list(zip(es, hyps, refs))[:2 if not suffix else 0]:
-                print(f"    ES  {s}\n    OUT {hyp}\n    REF {ref}\n")
+            for s, hyp, ref in list(zip(srcs, hyps, refs))[:2 if not suffix else 0]:
+                print(f"    SRC {s}\n    OUT {hyp}\n    REF {ref}\n")
         record[f"test_bleu{suffix}"] = sacrebleu.corpus_bleu(all_hyps, [all_refs]).score
         record[f"test_chrf{suffix}"] = sacrebleu.corpus_chrf(all_hyps, [all_refs]).score
         print(f"  overall: BLEU {record[f'test_bleu{suffix}']:.2f}  chrF {record[f'test_chrf{suffix}']:.2f}")
@@ -224,7 +237,7 @@ def run_from_config(path):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Train the ES→EN Transformer.")
+    parser = argparse.ArgumentParser(description="Train the Spanish-English Transformer (either direction).")
     parser.add_argument("--config", help="YAML config (see configs/retrain.yaml); omit for the original run")
     args = parser.parse_args()
     if args.config:

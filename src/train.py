@@ -1,5 +1,6 @@
 import os, math, shutil, time
 from collections import deque
+from pathlib import Path
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -104,12 +105,43 @@ DEFAULTS = {
     "report_every": 500,         # steps between stability records to the Helm (0 = off)
     "average_last": 0,           # also save the mean of the last N epochs' weights (0 = off; ~275 MB RAM each)
     "save_dir": os.path.join("models", "models"),
+    "resume_dir": None,          # save the full training state here after every epoch (None = off)
+    "run_key": None,             # identifies the config and tokenizer, so a run only resumes its own state
 }
+
+
+# ---- picking up after a disconnect ----------------------------------------------------------------
+def save_resume(folder, state):
+    """Keep everything the next epoch needs. Two files take turns (odd and even epochs): if the
+    machine dies while one is being written, or before Drive has uploaded it, the other still holds
+    the epoch before. A failed save is only a warning, since training itself is fine without it."""
+    path = os.path.join(folder, f"resume_{'odd' if state['epoch'] % 2 else 'even'}.pt")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        torch.save(state, path)
+    except (OSError, RuntimeError) as e:
+        print(f" ! Couldn't save the resume state to {path}: {e}")
+
+
+def load_resume(folder, run_key):
+    """The newest readable state in folder that belongs to this run, or None to start from epoch 1."""
+    files = sorted(Path(folder).glob("resume_*.pt"), key=lambda f: f.stat().st_mtime, reverse=True)
+    for path in files:
+        try:
+            state = torch.load(path, map_location="cpu")
+        except Exception as e:  # cut off mid-write: whatever the error, the other file is the fallback
+            print(f" ! {path.name} can't be read ({type(e).__name__}), trying the other one")
+            continue
+        if state["run_key"] == run_key:
+            return state
+        print(f" ! {path.name} belongs to a different config or tokenizer, so it's ignored")
+    return None
 
 
 def run_training(src_sentences_train, tgt_sentences_train,
                  src_sentences_val, tgt_sentences_val,
-                 sp_model_path, device=None, cfg=None):
+                 sp_model_path, device=None, cfg=None, resume=None):
+    """resume: a state from load_resume, to carry on after its epoch instead of starting at 1."""
     cfg = {**DEFAULTS, **(cfg or {})}
     if device is None:
         device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -166,13 +198,61 @@ def run_training(src_sentences_train, tgt_sentences_train,
 
     N_EPOCHS = cfg["epochs"]
     steps_per_epoch = len(train_loader)
-    emit({"event": "start", "max_steps": N_EPOCHS * steps_per_epoch, "epochs": N_EPOCHS, "batch_size": BATCH,
-          "device": str(device), "train_pairs": len(train_ds), "val_pairs": len(val_ds)})
     best_val = float('inf')
     stale = 0  # epochs since the last new best
     rollbacks = 0
     recent = deque(maxlen=cfg["average_last"] or 1)  # CPU copies of the last epochs' weights
-    for epoch in range(1, N_EPOCHS + 1):
+    first_epoch = 1
+
+    def save_best(epoch):
+        torch.save({
+            'model_state': model.state_dict(),
+            'optim_state': optimizer.state_dict(),
+            'epoch': epoch,
+            'val_loss': best_val,
+            # Everything inference needs to rebuild this model exactly:
+            'special_ids': {'pad': pad_idx, 'bos': bos_idx, 'eos': eos_idx},
+            'arch': arch,
+            'decoder_input': 'standard',  # [<s>, w1 …] → [w1 …, </s>]; decode from [<s>]
+        }, save_path)
+
+    def save_progress(epoch, done=False):
+        """done: training is over (early stop or divergence), so a rerun goes straight to scoring."""
+        if cfg["resume_dir"]:
+            save_resume(cfg["resume_dir"], {
+                "run_key": cfg["run_key"], "epoch": epoch, "done": done,
+                "model_state": model.state_dict(), "optim_state": optimizer.state_dict(),
+                "scheduler_state": scheduler.state_dict(), "scaler_state": scaler.state_dict(), "lr_mult": lr_mult[0],
+                "best_val": best_val, "stale": stale, "rollbacks": rollbacks, "recent": list(recent),
+                # Shuffling and dropout carry on from the same random state, as if never interrupted.
+                "rng": torch.get_rng_state(),
+                "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+            })
+
+    if resume:
+        model.load_state_dict(resume["model_state"])
+        optimizer.load_state_dict(resume["optim_state"])
+        lr_mult[0] = resume["lr_mult"]
+        scheduler.load_state_dict(resume["scheduler_state"])
+        if resume["scaler_state"]:  # empty on a CPU, where fp16 is off
+            scaler.load_state_dict(resume["scaler_state"])
+        best_val, stale, rollbacks = resume["best_val"], resume["stale"], resume["rollbacks"]
+        recent.extend(resume["recent"])
+        done_epochs = resume["epoch"]
+        first_epoch = N_EPOCHS + 1 if resume["done"] else done_epochs + 1
+        if stale == 0:  # that epoch was the best so far, and its own checkpoint may not have reached Drive
+            save_best(done_epochs)
+        torch.set_rng_state(resume["rng"])
+        if torch.cuda.is_available() and len(resume["cuda_rng"]) == torch.cuda.device_count():
+            torch.cuda.set_rng_state_all(resume["cuda_rng"])
+        print(f"Resuming: {done_epochs} of {N_EPOCHS} epochs already done (best val loss {best_val:.4f})"
+              + ("; training had finished, so on to scoring." if first_epoch > N_EPOCHS else "."))
+        emit({"event": "resume", "step": done_epochs * steps_per_epoch, "epoch": done_epochs})
+        resume.clear()  # the model has its own copy now; this frees about 2 GB of RAM
+
+    emit({"event": "start", "max_steps": N_EPOCHS * steps_per_epoch, "epochs": N_EPOCHS, "batch_size": BATCH,
+          "device": str(device), "train_pairs": len(train_ds), "val_pairs": len(val_ds)})
+    for epoch in range(first_epoch, N_EPOCHS + 1):
         t0 = time.time()
         train_loss = train_epoch(model, train_loader, optimizer, criterion, device, bos_idx, scaler, scheduler,
                                  step0=(epoch - 1) * steps_per_epoch, report_every=cfg["report_every"])
@@ -212,10 +292,14 @@ def run_training(src_sentences_train, tgt_sentences_train,
                 if cfg["early_stop_patience"] and stale >= cfg["early_stop_patience"]:
                     print(f" > No improvement for {stale} epochs; stopping early (best val loss {best_val:.4f}).")
                     emit({"event": "early_stop", "step": step, "epoch": epoch})
+                    save_progress(epoch, done=True)
                     break
+                save_progress(epoch)
                 continue
             print(f" ! Training diverged at epoch {epoch}; stopping. Best val loss was {best_val:.4f}.")
             emit({"event": "diverged", "step": step, "epoch": epoch})
+            stale += 1  # these weights are damaged: a rerun mustn't take them for the best
+            save_progress(epoch, done=True)
             break
 
         if cfg["average_last"]:
@@ -223,17 +307,7 @@ def run_training(src_sentences_train, tgt_sentences_train,
 
         if val_loss < best_val:
             best_val = val_loss
-            checkpoint_data = {
-                'model_state': model.state_dict(),
-                'optim_state': optimizer.state_dict(),
-                'epoch': epoch,
-                'val_loss': val_loss,
-                # Everything inference needs to rebuild this model exactly:
-                'special_ids': {'pad': pad_idx, 'bos': bos_idx, 'eos': eos_idx},
-                'arch': arch,
-                'decoder_input': 'standard',  # [<s>, w1 …] → [w1 …, </s>]; decode from [<s>]
-            }
-            torch.save(checkpoint_data, save_path)
+            save_best(epoch)
             print(f" > New best model saved to {save_path} (Val Loss: {val_loss:.4f})")
             emit({"event": "checkpoint", "step": step, "best": save_path})
             stale = 0
@@ -242,7 +316,9 @@ def run_training(src_sentences_train, tgt_sentences_train,
             if cfg["early_stop_patience"] and stale >= cfg["early_stop_patience"]:
                 print(f" > No improvement for {stale} epochs; stopping early (best val loss {best_val:.4f}).")
                 emit({"event": "early_stop", "step": step, "epoch": epoch})
+                save_progress(epoch, done=True)
                 break
+        save_progress(epoch)
 
     if len(recent) >= 2:
         # Checkpoint averaging: the mean of the last few epochs' weights usually sits in a flatter,

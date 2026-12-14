@@ -1,4 +1,6 @@
 import argparse
+import hashlib
+import json
 import os
 import random
 from pathlib import Path
@@ -6,7 +8,7 @@ from pathlib import Path
 import torch
 
 from src.decode import greedy_batch
-from src.train import run_training
+from src.train import load_resume, run_training
 
 
 def load_parallel_corpus(en_path, es_path):
@@ -110,7 +112,6 @@ def load_config(path):
         import yaml
         return yaml.safe_load(text)
     except ImportError:
-        import json
         return json.loads(text)
 
 
@@ -135,6 +136,12 @@ def load_eval_sets(root):
         en = es_file.with_suffix(".en").read_text(encoding="utf-8").splitlines()
         sets[es_file.stem] = (es, en)
     return sets
+
+
+def run_key(cfg, spm_path):
+    """Changes if the config or the tokenizer does, so a run never resumes from another run's state."""
+    tokenizer = hashlib.sha1(Path(spm_path).read_bytes()).hexdigest()
+    return hashlib.sha1((json.dumps(cfg, sort_keys=True) + tokenizer).encode()).hexdigest()
 
 
 def run_from_config(path):
@@ -188,18 +195,26 @@ def run_from_config(path):
         eval_sets = {name: (en, es) for name, (es, en) in eval_sets.items()}
     print(f"Direction: {direction}")
 
-    spm_path = train_tokenizer(cfg, train, model_dir) if cfg["retrain_tokenizer"] else cfg["tokenizer"]
+    # After a disconnect, running this again carries on from the last finished epoch (see save_resume).
+    # It has to keep the tokenizer it started with: SentencePiece samples its training text, so a
+    # retrained one could number the word pieces differently, and the model would read nonsense.
+    resume, resume_dir = None, os.path.join(out_dir, "resume")
+    spm_path = os.path.join(model_dir, "spm_shared.model")
+    if os.path.exists(spm_path):
+        resume = load_resume(resume_dir, run_key(cfg, spm_path))
+    if not resume:
+        spm_path = train_tokenizer(cfg, train, model_dir) if cfg["retrain_tokenizer"] else cfg["tokenizer"]
 
     train_cfg = {k: cfg[k] for k in ("d_model", "nhead", "num_encoder_layers", "num_decoder_layers",
                                      "dim_feedforward", "dropout", "batch_size", "epochs", "warmup_steps",
                                      "label_smoothing", "bleu_every", "bleu_sentences", "lr_scale",
                                      "early_stop_patience", "norm_first", "spike_factor", "max_rollbacks",
                                      "report_every", "average_last") if k in cfg}
-    train_cfg["save_dir"] = model_dir
+    train_cfg.update(save_dir=model_dir, resume_dir=resume_dir, run_key=run_key(cfg, spm_path))
     run_training(
         src_sentences_train=[src for src, _ in train], tgt_sentences_train=[tgt for _, tgt in train],
         src_sentences_val=[src for src, _ in val], tgt_sentences_val=[tgt for _, tgt in val],
-        sp_model_path=spm_path, device=device, cfg=train_cfg,
+        sp_model_path=spm_path, device=device, cfg=train_cfg, resume=resume,
     )
 
     # Final score: the *best* checkpoint (lowest validation loss) on the held-out test set.

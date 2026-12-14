@@ -119,10 +119,14 @@ python build_mix.py --out data/data/mix-v2          # after downloading the OPUS
 python main.py --config configs/mix-v2.yaml         # trains, then scores the four test sets
 python build_mix_v3.py                              # the commercial-licence mix (sources listed inside)
 python main.py --config configs/mix-v3-en-es.yaml   # English to Spanish on it
-python -m pytest -q tests                           # the mix-v3 filters, and its data once built
+python -m pytest -q tests                           # resuming, the mix-v3 filters, and its data once built
 python translate.py --model <run>/model "Llegué tarde porque se me olvidó el despertador."
 python eval.py --model <run>/model --clean           # the 1,800 sentences above, greedy and beam
 ```
+
+After every epoch the full training state is saved to `<output_dir>/resume`. If a run is cut off, run the
+same command again and it carries on from the last finished epoch, as if it had never stopped. To train again from the beginning, delete that folder. The two files in it (2.3 GB each) are only
+needed until the run is done.
 
 Training needs a GPU (I use Colab); translating and scoring run on a CPU. `average_last: 5` in a
 config also saves the average of the last five epochs' weights. `space/` builds a Gradio demo

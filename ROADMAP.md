@@ -28,6 +28,7 @@
 - `build_mix_v3.py`: a mix from sources that allow commercial use (Tatoeba, Europarl, GlobalVoices, Wikipedia translations, WikiMatrix, ParaCrawl), about 3.5M cleaned pairs, with a language check, a number check and a translation check from a learned bilingual word list *(done Dec 2026)*
 - Checked by hand (`samples.md`) and with a multilingual sentence model: median similarity 0.91 to 0.96 per source *(done)*
 - `direction: en-es` trains English to Spanish; `direction.txt` beside the checkpoint tells `translate.py`, `eval.py` and the Helm which way a model goes *(done; both directions smoke-trained end to end on mix-v3 with a tiny model, Dec 12)*
+- Runs resume after a Colab disconnect: each epoch saves the full training state, and running again carries on from there *(done Dec 14; a run cut off twice ends with exactly the weights of an uninterrupted one)*
 - Train both directions on Colab (`configs/mix-v3-es-en.yaml`, `configs/mix-v3-en-es.yaml`) and compare the Spanish-to-English one with run 5 on the same test sets
 - Model card: the sources to credit, and the open question of CC BY-SA and model weights
 

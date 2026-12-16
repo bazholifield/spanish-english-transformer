@@ -1,19 +1,31 @@
-# Spanish-to-English Neural Machine Translation
+# Spanish-English Neural Machine Translation
 
-An encoder-decoder Transformer for Spanish to English, built and trained from scratch in PyTorch. I
-chose the pair because I speak both, so I can judge the output myself, not only by BLEU.
+An encoder-decoder Transformer for Spanish to English and English to Spanish, built and trained from
+scratch in PyTorch. I chose the pair because I speak both, so I can judge the output myself, not
+only by BLEU.
 
-**27.9 BLEU / 50.5 chrF** with beam search on 1,800 held-out sentences from four registers.
+Trained only on data that allows commercial use: **28.7 BLEU** Spanish to English and **27.4 BLEU**
+English to Spanish, with beam search on 1,800 held-out sentences from four registers.
 
 ## Results
 
-| Register (test sentences) | Greedy | **Beam 5** | opus-mt-es-en |
-|---|---|---|---|
-| Parliament: Europarl (482) | 20.3 | **22.0** | 36.1 |
-| Spoken: TED talks (488) | 25.7 | **26.7** | 42.3 |
-| Dialogue: OpenSubtitles (443) | 26.7 | **28.2** | 42.6 |
-| Everyday: Tatoeba (387) | 45.2 | **46.5** | 58.8 |
-| **All: BLEU / chrF** | 26.6 / 49.5 | **27.9 / 50.5** | 42.3 / 62.6 |
+Beam search (width 5), BLEU:
+
+| Register (test sentences) | **Spanish to English** | **English to Spanish** | Run 5, Spanish to English | opus-mt-es-en |
+|---|---|---|---|---|
+| Parliament: Europarl (482) | **26.4** | **24.4** | 22.0 | 36.1 |
+| Spoken: TED talks (488) | **26.1** | **25.8** | 26.7 | 42.3 |
+| Dialogue: OpenSubtitles (443) | **26.4** | **24.5** | 28.2 | 42.6 |
+| Everyday: Tatoeba (387) | **44.6** | **42.4** | 46.5 | 58.8 |
+| **All: BLEU / chrF** | **28.7 / 52.2** | **27.4 / 52.9** | 27.9 / 50.5 | 42.3 / 62.6 |
+
+The two models in bold are trained on the commercial-licence mix described below (16 epochs each,
+about 12.5 hours on a Colab T4). Run 5 is my best earlier model, trained on TED and OpenSubtitles
+data that doesn't allow commercial use, which is why it's still ahead on those two registers. Beam
+search beats greedy decoding on every register in both directions (greedy: 27.0 and 25.4 overall).
+BLEU into Spanish runs a little lower than into English because Spanish has more word forms (gender,
+verb endings) for an exact match to miss; chrF, which compares characters, puts the two directions
+level.
 
 The four test sets are fixed, 500 sentences each, minus 200 whose English had appeared in training.
 opus-mt's 14-point lead is an upper bound: it was trained on the full OPUS collection these corpora
@@ -29,9 +41,15 @@ How the overall score got here, on the same 1,800 sentences (greedy):
 | 2 | Europarl only, start-token and learning-rate fixes | 10.1 |
 | 3 | multi-register mix of about 830k pairs | 23.8 |
 | 4 | leak-free test sets, pre-LayerNorm, loss-spike rollback | 24.0 |
-| 5 | 20 epochs | **26.6** |
+| 5 | 20 epochs | 26.6 |
+| mix-v3 | commercial-licence data only, 16 epochs | **27.0** |
 
 ## What it gets right, and wrong
+
+These examples come from run 5. The commercial-licence Spanish-to-English model handles the
+subjunctive (*Ojalá hubiera estudiado más*, "I wish I had studied more"), but it is weaker on
+everyday dialogue, where run 5 had subtitles to learn from: it turns *¿Me pasas la sal?* into "May I
+go out for the salt" and *despertador* into "the wake up".
 
 ```
 ES: Llegué tarde porque se me olvidó el despertador.
@@ -109,7 +127,9 @@ little adult spam (under 0.2% of its lines).
 
 `configs/mix-v3-es-en.yaml` and `configs/mix-v3-en-es.yaml` train run 5's model on about 1.05M of
 these pairs, 16 epochs, and score the four test sets above plus 500 new pairs each from globalvoices,
-wiki and web. Expect subtitles to score lower, since there's no dialogue in training any more.
+wiki and web. On those three new sets (greedy), Spanish to English scores 32.8, 34.7 and 33.6, and
+English to Spanish 31.8, 34.1 and 29.5. Averaging the last five epochs' weights scored slightly lower
+than the last epoch alone in both directions, as validation BLEU was still rising at epoch 16.
 
 ## Running it
 

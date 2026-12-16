@@ -2,7 +2,7 @@
 
 **Goal:** a Spanish-to-English translator, built from scratch, that someone else can actually use, plus an honest linguist's account of what it gets right and where it fails.
 
-**Now:** with the fixed beam search, run 5 scores 27.9 BLEU / 50.5 chrF (opus-mt: 42.3 on the same sentences); milestone 2's bar is met, and checkpoint averaging is built and waits for a run 6 on Colab. Milestone 3's commercial-licence data (mix-v3) is built, checked and on Drive, with a Spanish-to-English and an English-to-Spanish run set up in the Helm. The Gradio demo (`space/`) is built and runs locally; it isn't hosted, because Hugging Face now charges for Gradio Spaces (Nov 2026).
+**Now:** both directions are trained on commercially usable data (mix-v3): with beam search on the 1,800 test sentences, Spanish to English scores 28.7 BLEU / 52.2 chrF (run 5: 27.9 / 50.5; opus-mt: 42.3) and English to Spanish 27.4 / 52.9. The README leads with these two. Next: hosting a demo, and the linguist's evaluation. The Gradio demo (`space/`) is built and runs locally; it isn't hosted, because Hugging Face now charges for Gradio Spaces (Nov 2026).
 
 ## 1. A working training pipeline · Done
 - Found and fixed the three original bugs: the end token was never trained, `<s>` was doubled, training diverged
@@ -18,19 +18,20 @@
 - Fixed beam search: finished hypotheses set aside, length normalisation (α 1.0, tuned on validation); +1.3 BLEU over greedy, better on all four registers *(done)*
 - One decoding module (`src/decode.py`) used by `translate.py`, `eval.py`, `main.py` and the Helm adapter; the encoder now runs once per sentence (3.5 times faster greedy) *(done)*
 - Reference point: `Helsinki-NLP/opus-mt-es-en` scores 42.3 / 62.6 on the same 1,800 sentences, an upper bound since it was trained on the same OPUS corpora *(done)*
-- Checkpoint averaging: `average_last: N` saves the mean of the last N epochs and scores it beside the best checkpoint *(built; needs a run)*
-- Run 6: run 5's config with `average_last: 5`, to measure averaging (one Colab session)
+- Checkpoint averaging: `average_last: N` saves the mean of the last N epochs and scores it beside the best checkpoint *(built; measured on the mix-v3 Spanish-to-English run: the mean of epochs 12 to 16 scored 0.4 BLEU below epoch 16 alone, greedy, on all seven test sets, probably because the model was still improving)*
+- Run 6: run 5's config with `average_last: 5`, to measure averaging *(no longer needed: the mix-v3 run measured it)*
 - Optional, if Colab time allows: more data per register, back-translation, or a wider model
 
 **Done when:** beam search scores at least as well as greedy on every register, and the README's results table shows the best run against runs 1 to 4 and opus-mt on the same sentences.
 
-## 3. Commercial licence, both directions · In progress · data built, two runs set up
+## 3. Commercial licence, both directions · Done · 28.7 and 27.4 BLEU
 - `build_mix_v3.py`: a mix from sources that allow commercial use (Tatoeba, Europarl, GlobalVoices, Wikipedia translations, WikiMatrix, ParaCrawl), about 3.5M cleaned pairs, with a language check, a number check and a translation check from a learned bilingual word list *(done Dec 2026)*
 - Checked by hand (`samples.md`) and with a multilingual sentence model: median similarity 0.91 to 0.96 per source *(done)*
 - `direction: en-es` trains English to Spanish; `direction.txt` beside the checkpoint tells `translate.py`, `eval.py` and the Helm which way a model goes *(done; both directions smoke-trained end to end on mix-v3 with a tiny model, Dec 12)*
 - Runs resume after a Colab disconnect: each epoch saves the full training state, and running again carries on from there *(done Dec 14; a run cut off twice ends with exactly the weights of an uninterrupted one)*
-- Train both directions on Colab (`configs/mix-v3-es-en.yaml`, `configs/mix-v3-en-es.yaml`) and compare the Spanish-to-English one with run 5 on the same test sets
-- Model card: the sources to credit, and the open question of CC BY-SA and model weights
+- Spanish to English on Colab (`configs/mix-v3-es-en.yaml`, 16 epochs, 12.4 hours on a T4): beam 5 on run 5's 1,800 test sentences gives 28.7 BLEU / 52.2 chrF against run 5's 27.9 / 50.5. Parliament 26.4 (run 5: 22.0), TED 26.1 (26.7), subtitles 26.4 (28.2), Tatoeba 44.6 (46.5): better on Europarl, slightly worse where run 5 had TED and OpenSubtitles training data. New test sets, greedy: Global Voices 32.8, web 33.6, Wikipedia 34.7. Validation BLEU was still rising at epoch 16 *(done Dec 15)*
+- English to Spanish on Colab (`configs/mix-v3-en-es.yaml`, 16 epochs, about 12 hours of training plus a resume after a disconnect): beam 5 gives 27.4 BLEU / 52.9 chrF on the same 1,800 sentences (greedy 25.4 / 51.1), beam ahead of greedy on every register. Parliament 24.4, TED 25.8, subtitles 24.5, Tatoeba 42.4. New test sets, greedy: Global Voices 31.8, web 29.5, Wikipedia 34.1. Averaging the last five epochs again scored lower (28.9 against 29.3 on all seven sets, greedy), and validation BLEU was still rising at epoch 16 *(done Dec 16)*
+- What to credit, and the open question of CC BY-SA and model weights: in the README's licence note *(done; the Hub model card is milestone 4)*
 
 **Done when:** a commercially usable model in each direction scores within a few BLEU of run 5 on the legacy test sets (subtitles aside), and the README says what to credit.
 

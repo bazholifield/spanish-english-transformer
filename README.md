@@ -75,6 +75,29 @@ Beam: Despite the efforts of the last few years to improve the economic situatio
 Long sentences are the clear weakness: the first clause is faithful, then the model loses the
 thread and repeats itself.
 
+English to Spanish (the commercial-licence model):
+
+```
+EN: I like dogs, but my sister loves cats.
+ES: Me gustan los perros, pero a mi hermana le gustan los gatos.
+```
+The *gustar* construction is right twice over, including the doubled *a mi hermana le*; only "loves"
+is softened (*le encantan* would keep it).
+
+```
+EN: She is tired, but she is a very good doctor.
+ES: Ella está muy cansada, pero es un doctor muy bueno.
+```
+*Estar* for the state and *ser* for the profession, but the agreement fails: *ella* should give *una
+doctora muy buena*. English gives no gender to "doctor", so the model falls back on the masculine.
+
+```
+EN: I was late because I forgot to set the alarm.
+ES: Me olvidé porque me olvidé de alargar la alarma.
+```
+Short everyday sentences can still go badly wrong: "late" is lost, and "set" becomes *alargar*
+("lengthen").
+
 ## How it's built
 
 - **Model:** 6 encoder and 6 decoder layers, d_model 512, 8 heads, FFN 2048, pre-LayerNorm; 68.7M parameters. One
